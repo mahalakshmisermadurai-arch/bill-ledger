@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Validation — Bill Ledger</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="topbar">
+  <div class="brand"><h1>Bill Ledger</h1><span class="ledger-mark">VALIDATION</span></div>
+  <div class="who"><span data-user-name></span><button class="btn-link" data-logout>Sign out</button></div>
+</div>
+
+<div class="page">
+  <div class="section-title">Bills assigned to you</div>
+  <div class="card" style="padding:0;">
+    <table id="billsTable">
+      <thead><tr><th>ID</th><th>Category</th><th>Batch</th><th>Status</th><th>Enter amount</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</div>
+
+<script src="/app.js"></script>
+<script>
+async function loadBills() {
+  const bills = await api('/api/bills');
+  const tbody = document.querySelector('#billsTable tbody');
+  const pending = bills.filter(b => b.valStatus !== 'Validated');
+  const done = bills.filter(b => b.valStatus === 'Validated');
+  const rows = [];
+
+  pending.forEach(b => {
+    rows.push(`
+      <tr>
+        <td class="mono">${b.id}</td>
+        <td>${escapeHtml(b.category)}</td>
+        <td class="mono">${escapeHtml(b.batchNo || '—')}</td>
+        <td>${statusBadge('Not Validated')}</td>
+        <td>
+          <form class="inline-form" data-validate="${b.id}">
+            <input type="number" step="0.01" min="0" placeholder="Amount" required>
+            <button class="btn secondary" type="submit">Validate</button>
+          </form>
+        </td>
+      </tr>`);
+  });
+  done.forEach(b => {
+    rows.push(`
+      <tr>
+        <td class="mono">${b.id}</td>
+        <td>${escapeHtml(b.category)}</td>
+        <td class="mono">${escapeHtml(b.batchNo || '—')}</td>
+        <td>${statusBadge('Validated')}</td>
+        <td class="mono">${b.amount}</td>
+      </tr>`);
+  });
+
+  tbody.innerHTML = rows.length ? rows.join('') : `<tr><td colspan="5" class="empty">No bills assigned to you right now.</td></tr>`;
+
+  tbody.querySelectorAll('[data-validate]').forEach(form => {
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const amount = form.querySelector('input').value;
+      try {
+        await api(`/api/bills/${form.dataset.validate}/validate`, { method: 'POST', body: JSON.stringify({ amount }) });
+        await loadBills();
+      } catch (err) {
+        alert(err.message);
+      }
+    });
+  });
+}
+
+(async function init() {
+  const me = await requireRole('validation');
+  if (!me) return;
+  wireLogout();
+  await loadBills();
+})();
+</script>
+</body>
+</html>

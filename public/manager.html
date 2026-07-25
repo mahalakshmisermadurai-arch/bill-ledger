@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Manager — Bill Ledger</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="topbar">
+  <div class="brand"><h1>Bill Ledger</h1><span class="ledger-mark">MANAGER</span></div>
+  <div class="who"><span data-user-name></span><button class="btn-link" data-logout>Sign out</button></div>
+</div>
+
+<div class="page">
+
+  <div class="pipeline" id="pipeline">
+    <div class="stage entry"><div class="count mono" id="cntEntry">–</div><div class="label">Awaiting validation</div></div>
+    <div class="arrow">→</div>
+    <div class="stage val"><div class="count mono" id="cntVal">–</div><div class="label">Awaiting cheque</div></div>
+    <div class="arrow">→</div>
+    <div class="stage chq"><div class="count mono" id="cntChq">–</div><div class="label">Paid</div></div>
+  </div>
+
+  <div class="card">
+    <h2>New bill</h2>
+    <form id="billForm">
+      <div class="row">
+        <div class="field">
+          <label for="category">Category</label>
+          <select id="category" required></select>
+        </div>
+        <div class="field">
+          <label for="batchNo">Batch / reference no.</label>
+          <input id="batchNo" placeholder="e.g. TTDEPF-2201">
+        </div>
+      </div>
+      <button class="btn" type="submit">Add bill</button>
+      <div class="hint">Validation staff is assigned automatically from present staff, round-robin.</div>
+      <div class="error" id="billErr" style="display:none;"></div>
+    </form>
+  </div>
+
+  <div class="section-title">All bills</div>
+  <div class="card" style="padding:0;">
+    <table id="billsTable">
+      <thead>
+        <tr><th>ID</th><th>Category</th><th>Batch</th><th>Amount</th><th>Doc No</th><th>Validation staff</th><th>Cheque staff</th><th>Status</th></tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
+
+  <div class="section-title">Staff & attendance</div>
+  <div class="card">
+    <table id="staffTable">
+      <thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Pool</th><th>Present today</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2>Add staff member</h2>
+    <form id="staffForm">
+      <div class="row">
+        <div class="field"><label for="sName">Full name</label><input id="sName" required></div>
+        <div class="field"><label for="sUsername">Username</label><input id="sUsername" required></div>
+        <div class="field"><label for="sPassword">Temporary password</label><input id="sPassword" type="text" required></div>
+      </div>
+      <div class="row">
+        <div class="field">
+          <label for="sRole">Role</label>
+          <select id="sRole">
+            <option value="validation">Validation staff</option>
+            <option value="cheque">Cheque staff</option>
+            <option value="manager">Manager</option>
+          </select>
+        </div>
+        <div class="field" id="poolField">
+          <label for="sPool">Pool</label>
+          <select id="sPool">
+            <option value="common">common</option>
+            <option value="bps">bps</option>
+            <option value="eng">eng</option>
+            <option value="pension">pension</option>
+          </select>
+        </div>
+      </div>
+      <button class="btn" type="submit">Add staff member</button>
+      <div class="hint">Pool controls which category's bills this person is eligible to receive — see README for how categories map to pools.</div>
+      <div class="error" id="staffErr" style="display:none;"></div>
+    </form>
+  </div>
+
+</div>
+
+<script src="/app.js"></script>
+<script>
+let CATEGORIES = [];
+
+async function loadCategories() {
+  CATEGORIES = await api('/api/categories');
+  const sel = document.getElementById('category');
+  sel.innerHTML = CATEGORIES.map(c => `<option value="${c}">${c}</option>`).join('');
+}
+
+async function loadBills() {
+  const bills = await api('/api/bills');
+  const tbody = document.querySelector('#billsTable tbody');
+  if (bills.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="8" class="empty">No bills yet — add one above.</td></tr>`;
+  } else {
+    tbody.innerHTML = bills.map(b => `
+      <tr>
+        <td class="mono">${b.id}</td>
+        <td>${escapeHtml(b.category)}</td>
+        <td class="mono">${escapeHtml(b.batchNo || '—')}</td>
+        <td class="mono">${b.amount !== null ? b.amount : '—'}</td>
+        <td class="mono">${escapeHtml(b.docNo || '—')}</td>
+        <td>${escapeHtml(b.valStaffName || '—')}</td>
+        <td>${escapeHtml(b.chqStaffName || '—')}</td>
+        <td>${statusBadge(b.chqStatus === 'Paid' ? 'Paid' : b.valStatus === 'Validated' ? 'Validated' : 'Pending')}</td>
+      </tr>`).join('');
+  }
+  const cntEntry = bills.filter(b => b.valStatus !== 'Validated').length;
+  const cntVal = bills.filter(b => b.valStatus === 'Validated' && b.chqStatus !== 'Paid').length;
+  const cntChq = bills.filter(b => b.chqStatus === 'Paid').length;
+  document.getElementById('cntEntry').textContent = cntEntry;
+  document.getElementById('cntVal').textContent = cntVal;
+  document.getElementById('cntChq').textContent = cntChq;
+}
+
+async function loadStaff() {
+  const staff = await api('/api/staff');
+  const tbody = document.querySelector('#staffTable tbody');
+  tbody.innerHTML = staff.map(u => `
+    <tr>
+      <td>${escapeHtml(u.name)}</td>
+      <td class="mono">${escapeHtml(u.username)}</td>
+      <td>${escapeHtml(u.role)}</td>
+      <td class="mono">${escapeHtml(u.valPool || u.chqPool || '—')}</td>
+      <td><input type="checkbox" data-att="${u.id}" ${u.present ? 'checked' : ''}></td>
+    </tr>`).join('');
+  tbody.querySelectorAll('[data-att]').forEach(cb => {
+    cb.addEventListener('change', async () => {
+      await api(`/api/staff/${cb.dataset.att}/attendance`, { method: 'POST', body: JSON.stringify({ present: cb.checked }) });
+    });
+  });
+}
+
+document.getElementById('billForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const errEl = document.getElementById('billErr');
+  errEl.style.display = 'none';
+  try {
+    await api('/api/bills', {
+      method: 'POST',
+      body: JSON.stringify({ category: document.getElementById('category').value, batchNo: document.getElementById('batchNo').value })
+    });
+    document.getElementById('batchNo').value = '';
+    await loadBills();
+  } catch (err) {
+    errEl.textContent = err.message; errEl.style.display = 'block';
+  }
+});
+
+document.getElementById('sRole').addEventListener('change', (e) => {
+  document.getElementById('poolField').style.display = e.target.value === 'manager' ? 'none' : 'flex';
+});
+
+document.getElementById('staffForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const errEl = document.getElementById('staffErr');
+  errEl.style.display = 'none';
+  try {
+    await api('/api/staff', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: document.getElementById('sName').value,
+        username: document.getElementById('sUsername').value,
+        password: document.getElementById('sPassword').value,
+        role: document.getElementById('sRole').value,
+        valPool: document.getElementById('sPool').value,
+        chqPool: document.getElementById('sPool').value
+      })
+    });
+    e.target.reset();
+    await loadStaff();
+  } catch (err) {
+    errEl.textContent = err.message; errEl.style.display = 'block';
+  }
+});
+
+(async function init() {
+  const me = await requireRole('manager');
+  if (!me) return;
+  wireLogout();
+  await loadCategories();
+  await loadBills();
+  await loadStaff();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cheque — Bill Ledger</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="topbar">
+  <div class="brand"><h1>Bill Ledger</h1><span class="ledger-mark">CHEQUE</span></div>
+  <div class="who"><span data-user-name></span><button class="btn-link" data-logout>Sign out</button></div>
+</div>
+
+<div class="page">
+  <div class="section-title">Bills assigned to you</div>
+  <div class="card" style="padding:0;">
+    <table id="billsTable">
+      <thead><tr><th>ID</th><th>Category</th><th>Batch</th><th>Amount</th><th>Status</th><th>Document No.</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</div>
+
+<script src="/app.js"></script>
+<script>
+async function loadBills() {
+  const bills = await api('/api/bills');
+  const tbody = document.querySelector('#billsTable tbody');
+  const pending = bills.filter(b => b.chqStatus !== 'Paid');
+  const done = bills.filter(b => b.chqStatus === 'Paid');
+  const rows = [];
+
+  pending.forEach(b => {
+    rows.push(`
+      <tr>
+        <td class="mono">${b.id}</td>
+        <td>${escapeHtml(b.category)}</td>
+        <td class="mono">${escapeHtml(b.batchNo || '—')}</td>
+        <td class="mono">${b.amount !== null ? b.amount : '—'}</td>
+        <td>${statusBadge('Pending')}</td>
+        <td>
+          <form class="inline-form" data-pay="${b.id}">
+            <input type="text" placeholder="Doc no." required>
+            <button class="btn secondary" type="submit">Mark paid</button>
+          </form>
+        </td>
+      </tr>`);
+  });
+  done.forEach(b => {
+    rows.push(`
+      <tr>
+        <td class="mono">${b.id}</td>
+        <td>${escapeHtml(b.category)}</td>
+        <td class="mono">${escapeHtml(b.batchNo || '—')}</td>
+        <td class="mono">${b.amount}</td>
+        <td>${statusBadge('Paid')}</td>
+        <td class="mono">${escapeHtml(b.docNo)}</td>
+      </tr>`);
+  });
+
+  tbody.innerHTML = rows.length ? rows.join('') : `<tr><td colspan="6" class="empty">No bills assigned to you right now.</td></tr>`;
+
+  tbody.querySelectorAll('[data-pay]').forEach(form => {
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const docNo = form.querySelector('input').value;
+      try {
+        await api(`/api/bills/${form.dataset.pay}/pay`, { method: 'POST', body: JSON.stringify({ docNo }) });
+        await loadBills();
+      } catch (err) {
+        alert(err.message);
+      }
+    });
+  });
+}
+
+(async function init() {
+  const me = await requireRole('cheque');
+  if (!me) return;
+  wireLogout();
+  await loadBills();
+})();
+</script>
+</body>
+</html>
